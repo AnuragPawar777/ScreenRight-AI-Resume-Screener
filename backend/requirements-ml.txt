@@ -1,0 +1,4 @@
+# Optional: semantic embeddings (much larger install, downloads a model on first run).
+# Without these, the engine falls back to TF-IDF similarity automatically.
+-r requirements.txt
+sentence-transformers>=3.0

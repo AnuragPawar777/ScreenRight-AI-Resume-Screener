@@ -1,29 +1,48 @@
-from fastapi import APIRouter
-from app.services.parser import parse_pdf, parse_docx
-from app.services.ai_engine import calculate_similarity
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
 
-router = APIRouter()
+from app.schemas import EducationLevel, QuickScoreResult
+from app.services.ai_engine import JobCriteria, score_resume
+from app.services.parser import ResumeParseError, parse_resume
+from app.utils.helpers import UploadValidationError, delete_file, save_upload
 
-@router.post("/score")
-def score_resume(file_path: str, job_desc: str):
+router = APIRouter(tags=["scoring"])
 
-    if file_path.endswith(".pdf"):
-        text = parse_pdf(file_path)
-    else:
-        text = parse_docx(file_path)
 
-    score = calculate_similarity(text, job_desc)
+@router.post("/score", response_model=QuickScoreResult)
+async def quick_score(
+    file: UploadFile = File(...),
+    job_desc: str = Form(..., min_length=1),
+    required_skills: str | None = Form(None, description="Comma-separated"),
+    min_experience_years: float | None = Form(None, ge=0, le=50),
+    education_level: EducationLevel | None = Form(None),
+):
+    """Score a single resume against an ad-hoc job description without storing anything."""
+    try:
+        stored = await save_upload(file)
+    except UploadValidationError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
 
-    return {
-        "score": round(score, 2),
-        "status": "Strong Match" if score > 75 else "Moderate"
-    }
+    criteria = JobCriteria(
+        description=job_desc,
+        required_skills=[s for s in (required_skills or "").split(",") if s.strip()],
+        min_experience_years=min_experience_years,
+        education_level=education_level,
+    )
+    try:
+        parsed = await run_in_threadpool(parse_resume, stored.path)
+        result = await run_in_threadpool(score_resume, parsed, criteria)
+    except ResumeParseError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+    finally:
+        delete_file(stored.path)
 
-    skills = extract_skills(text)
-    
-    return {
-        "score": round(score, 2),
-        "skills": skills,
-        "match_level": "Strong" if score > 75 else "Moderate"
-    }
-    
+    return QuickScoreResult(
+        name=parsed.name,
+        email=parsed.email,
+        phone=parsed.phone,
+        skills=parsed.skills,
+        experience_years=parsed.experience_years,
+        education_level=parsed.education_level,
+        **result.__dict__,
+    )

@@ -15,41 +15,38 @@ It extracts key information from resumes, compares candidates against job descri
 
 ### 🔍 AI Resume Screening
 
-* Upload resumes (PDF/DOCX)
-* Extract and process candidate data
-* Compare with job descriptions using NLP
+* Bulk upload resumes (PDF / DOCX / TXT, up to 50 per batch) per job opening
+* Extracts name, email, phone, skills (~90-skill taxonomy with aliases), years of experience and education level
+* Duplicate detection, file-type validation (extension + magic bytes) and size limits
 
-### 📊 Smart Candidate Ranking
+### 📊 Explainable Fit Score
 
-* AI-based similarity scoring
-* Fit score (skills, experience, education, culture)
-* Ranked candidate list
+Each candidate gets a 0–100 score combining four weighted components:
 
-### 🧠 AI Insights & Explainability
+| Component | Default weight | How it is computed |
+|---|---|---|
+| Skills | 40% | Share of the job's required skills found in the resume |
+| Semantic | 35% | Embedding (or TF-IDF) similarity between resume and job description |
+| Experience | 15% | Detected years vs. the job's minimum |
+| Education | 10% | Highest detected degree vs. the job's minimum |
 
-* Skill match analysis
-* Missing skills detection
-* Explainable scoring breakdown
+Weights are customisable per job; criteria a job doesn't specify are dropped and the rest re-normalised. Every score ships with matched/missing skills and plain-language reasons. Editing a job re-scores its candidates automatically.
 
-### 📁 Dashboard & Management
+### 📁 Candidate Management
 
-* Candidate filtering (skills, experience, location)
-* Search and sorting
-* Bulk actions (shortlist, reject, export)
+* Ranked candidate table with search, status / match-level / skill / min-score filters and sorting
+* Candidate detail panel: score breakdown, skills, extracted text, notes, resume download
+* Pipeline statuses (new → shortlisted → interviewing → hired / rejected), bulk actions
+* CSV export (filtered or selected candidates)
 
-### 📈 Analytics & Reports
+### 📈 Analytics
 
-* Hiring funnel visualization
-* Time-to-hire metrics
-* Skill trend analysis
-* Bias & demographic insights
+* Hiring funnel, score distribution, most common skills, most frequently missing skills
+* Per-job or across all jobs
 
-### ⚙️ Settings & Integrations
+### ⚡ Quick Score
 
-* Custom scoring rules
-* AI sensitivity tuning
-* ATS & email integrations
-* Security & audit logs
+* Score a single resume against any job description without saving anything
 
 ---
 
@@ -66,8 +63,8 @@ It extracts key information from resumes, compares candidates against job descri
 
 ### 🧠 AI / ML
 
-* Sentence Transformers (Embeddings)
-* Cosine Similarity (Matching Engine)
+* Sentence Transformers (`all-MiniLM-L6-v2` embeddings) — optional
+* TF-IDF + cosine similarity (scikit-learn) — automatic fallback when sentence-transformers isn't installed
 
 ### 📄 Resume Parsing
 
@@ -76,7 +73,7 @@ It extracts key information from resumes, compares candidates against job descri
 
 ### 🗄️ Database
 
-* PostgreSQL (planned)
+* SQLite by default via SQLAlchemy; set `SCREENRIGHT_DATABASE_URL` to use PostgreSQL
 
 ---
 
@@ -88,7 +85,7 @@ FastAPI Backend
 ⬇
 AI Engine (NLP + Scoring)
 ⬇
-Database (PostgreSQL)
+Database (SQLite / PostgreSQL)
 
 ---
 
@@ -104,26 +101,31 @@ Database (PostgreSQL)
 
 ## ⚙️ Installation & Setup
 
+Requirements: Python 3.11+, Node.js 20+.
+
 ### 1️⃣ Clone the Repository
 
 ```bash
-git clone https://github.com/your-username/ai-resume-screener.git
-cd ai-resume-screener
+git clone https://github.com/AnuragPawar777/ScreenRight-AI-Resume-Screener.git
+cd ScreenRight-AI-Resume-Screener
 ```
 
----
-
-### 2️⃣ Backend Setup
+### 2️⃣ Backend
 
 ```bash
 cd backend
-pip install -r requirements.txt
+python -m venv .venv
+# Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt          # lightweight (TF-IDF matching)
+# pip install -r requirements-ml.txt     # optional: semantic embeddings (~2 GB with PyTorch)
 uvicorn app.main:app --reload
 ```
 
----
+The API runs at http://localhost:8000 — interactive docs at http://localhost:8000/docs.
+`GET /health` reports which similarity backend is active. Configuration is via
+environment variables or a `.env` file; see [`backend/.env.example`](backend/.env.example).
 
-### 3️⃣ Frontend Setup
+### 3️⃣ Frontend
 
 ```bash
 cd frontend
@@ -131,20 +133,59 @@ npm install
 npm run dev
 ```
 
+Open http://localhost:5173. In development, Vite proxies `/api` to the backend on port 8000.
+For a separate deployment, set `VITE_API_URL` to the backend URL and add the frontend origin to
+`SCREENRIGHT_CORS_ORIGINS`.
+
+### 🧪 Tests
+
+```bash
+cd backend
+pip install -r requirements-dev.txt
+pytest
+```
+
 ---
 
 ## 🧪 API Endpoints
 
-### 📤 Upload Resume
+| Method | Path | Description |
+|---|---|---|
+| `POST` | `/jobs` | Create a job opening |
+| `GET` | `/jobs` | List jobs with candidate counts and average score |
+| `GET / PATCH / DELETE` | `/jobs/{id}` | Read, update (auto re-scores) or delete a job |
+| `POST` | `/jobs/{id}/rescore` | Re-score all candidates for a job |
+| `POST` | `/jobs/{id}/resumes` | Upload resumes (multipart field `files`, repeatable) |
+| `GET` | `/jobs/{id}/candidates` | Ranked candidates; filters: `search`, `status`, `skills`, `min_score`, `min_experience`, `match_level`, `sort` |
+| `GET` | `/jobs/{id}/candidates/export` | CSV export (same filters, plus `ids`) |
+| `GET / PATCH / DELETE` | `/candidates/{id}` | Candidate detail, update status/notes, delete |
+| `GET` | `/candidates/{id}/resume` | Download the original resume |
+| `POST` | `/candidates/bulk-status` | `{ "ids": [...], "status": "shortlisted" }` |
+| `POST` | `/candidates/bulk-delete` | `{ "ids": [...] }` |
+| `GET` | `/analytics` | Funnel, score distribution, skill stats (`?job_id=` optional) |
+| `POST` | `/score` | Stateless scoring of one resume (`file`, `job_desc`, optional `required_skills`, `min_experience_years`, `education_level`) |
+
+---
+
+## 📂 Project Structure
 
 ```
-POST /upload
-```
-
-### 🧠 Score Resume
-
-```
-POST /score
+backend/
+  app/
+    main.py            FastAPI app, CORS, router wiring
+    config.py          Settings (env vars prefixed SCREENRIGHT_)
+    database.py        SQLAlchemy engine/session
+    schemas.py         Pydantic request/response models
+    models/            ORM models (Job, Candidate)
+    routes/            jobs, upload, candidates, analytics, scoring
+    services/          parser, skills, ai_engine (scoring), screening
+    utils/helpers.py   Safe upload storage & validation
+  tests/               pytest suite
+frontend/
+  src/
+    api.js             API client
+    pages/             Jobs, Job detail, Analytics, Quick score
+    components/        UI primitives, dropzone, candidate panel, charts
 ```
 
 ---
@@ -156,7 +197,10 @@ POST /score
 * Resume highlighting & keyword detection
 * AI interview recommendations
 * Live deployment (Vercel + Render)
-* Authentication & user roles
+* Authentication & user roles, audit logs
+* OCR for scanned (image-only) PDFs
+* Database migrations (Alembic) and background job queue for large batches
+* ATS & email integrations, bias/demographic reporting
 
 ---
 
